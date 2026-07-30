@@ -16,10 +16,10 @@
 | 0x1F | 1 字节 | Checksum (前 31 字节累加和) |
 
 ## 硬件连接
-PF0<--->I2C2_SDA
-PF1<--->I2C2_SCL
-PI0<--->SPI2_NSS
-PI1<--->SPI2_SCK
-PI2<--->SPI2_MISO
-PI3<--->SPI2_MOSI
-PD6<--->SPI_INT
+PF0<--->I2C2_SDA  
+PF1<--->I2C2_SCL  
+PI0<--->SPI2_NSS  
+PI1<--->SPI2_SCK  
+PI2<--->SPI2_MISO  
+PI3<--->SPI2_MOSI  
+PD6<--->SPI_INT  

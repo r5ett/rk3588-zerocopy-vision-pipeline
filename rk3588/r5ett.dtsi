@@ -6,10 +6,10 @@
         // 这里的 compatible 必须和 C 代码里的 "r5ett,led_drv" 完全一致
         compatible = "r5ett,led_drv";
         status = "okay";
-        
+
         // 绑定 Pin 18 (GPIO1_A4)
-        warning-gpios = <&gpio1 RK_PA4 GPIO_ACTIVE_HIGH>; 
-        
+        warning-gpios = <&gpio1 RK_PA4 GPIO_ACTIVE_HIGH>;
+
         pinctrl-names = "default";
         pinctrl-0 = <&led_pin>;
     };
@@ -24,12 +24,64 @@
             // 并且不使用内部上下拉 (&pcfg_pull_none)，由我们的外接电路决定电平
             rockchip,pins = <1 RK_PA4 RK_FUNC_GPIO &pcfg_pull_none>;
         };
+
+        /*
+         * H7 中断引脚: Pin 12 = GPIO4_A6
+         * H7 在数据就绪时拉低此引脚，触发 RK3588 的 SPI 传输。
+         * 配置为 GPIO + 内部上拉: 空闲时保持高电平，H7 拉低时触发下降沿中断。
+         * 对应驱动: spi_drv.c 中 IRQF_TRIGGER_FALLING
+         */
+        h7_irq_pin: h7-irq-pin {
+            rockchip,pins = <4 RK_PA6 RK_FUNC_GPIO &pcfg_pull_up>;
+        };
     };
 };
 
+// ================= CAN0 总线 =================
 &can0 {
     status = "okay";
     pinctrl-names = "default";
     // 明确指定使用 M0 组引脚 (Pin 3: RX, Pin 5: TX)
-    pinctrl-0 = <&can0m0_pins>; 
+    pinctrl-0 = <&can0m0_pins>;
+};
+
+// ================= SPI4 总线: STM32H7 高速通信 =================
+/*
+ * 接线定义:
+ *   Pin 11 (SPI4_MISO_M2) <--> H7 SPI_MISO
+ *   Pin 13 (SPI4_MOSI_M2) <--> H7 SPI_MOSI
+ *   Pin 15 (SPI4_CLK_M2 ) <--> H7 SPI_SCK
+ *   Pin 16 (SPI4_CS0_M2 ) <--> H7 SPI_NSS
+ *
+ * 中断:
+ *   Pin 12 (GPIO4_A6    ) <--> H7 数据就绪信号 (H7拉低时触发SPI读)
+ */
+&spi4 {
+    status = "okay";
+    pinctrl-names = "default";
+    pinctrl-0 = <&spi4m2_cs0 &spi4m2_pins>;
+    /* 使用 GPIO 作为 CS (更稳定的片选控制) */
+    cs-gpios = <&gpio4 RK_PA3 GPIO_ACTIVE_LOW>;
+    num-cs = <1>;
+
+    /*
+     * H7 网关 SPI 从设备节点
+     * 驱动: spi_drv.c (compatible = "r5ett,h7-gateway-spi")
+     */
+    h7_gateway_spi: h7-gateway-spi@0 {
+        compatible = "r5ett,h7-gateway-spi";
+        reg = <0>;                          /* CS0 */
+        spi-max-frequency = <20000000>;     /* 20MHz (与驱动中 custom_speed 一致) */
+
+        /*
+         * 中断配置:
+         *   - interrupt-parent: GPIO4 控制器
+         *   - interrupts: RK_PA6 (Pin 12), 下降沿触发
+         *   - 驱动通过 devm_request_threaded_irq(spi->irq, ...) 获取此中断
+         */
+        interrupt-parent = <&gpio4>;
+        interrupts = <RK_PA6 IRQ_TYPE_EDGE_FALLING>;
+        pinctrl-names = "default";
+        pinctrl-0 = <&h7_irq_pin>;
+    };
 };

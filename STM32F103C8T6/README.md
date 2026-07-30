@@ -8,8 +8,8 @@
 3.  **FaultTask (Priority: High)**: 最高优先级任务。由按键中断释放信号量唤醒，发送严重故障报文 (CAN ID: 0x050)，2 秒后自动发送清零帧实现故障自愈。
 
 ## 硬件连接
-PA12<----->CAN_TX	
-PA11<----->CAN_RX		
-PB12<----->KEY_FAULT	
-PB8 <----->I2C1_SCL 	
-PB9 <----->I2C1_SDA 		
+PA12<----->CAN_TX  
+PA11<----->CAN_RX  
+PB12<----->KEY_FAULT  
+PB8 <----->I2C1_SCL  
+PB9 <----->I2C1_SDA  

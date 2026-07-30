@@ -35,9 +35,9 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define MPU6050_ADDR        0xD0   // MPU6050 的 I2C 地址 (AD0接地时为0x68，左移一位是0xD0)
-#define MPU6050_REG_PWR1    0x6B   // 电源管理寄存器1 (用于唤醒设备)
-#define MPU6050_REG_ACCEL_X 0x3B   // 加速度计 X 轴高位寄存器 (数据起始地址)
+#define MPU6050_ADDR        0xD0
+#define MPU6050_REG_PWR1    0x6B
+#define MPU6050_REG_ACCEL_X 0x3B
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -49,8 +49,8 @@
 
 /* USER CODE BEGIN PV */
 #define TEST_LEN 32
-uint8_t spi_tx_buf[TEST_LEN] = {0x11, 0x22, 0x33, 0x44}; // H7发给主机的测试数据
-uint8_t spi_rx_buf[TEST_LEN] = {0};                      // 接收主机的数据
+uint8_t spi_tx_buf[TEST_LEN] = {0x11, 0x22, 0x33, 0x44};
+uint8_t spi_rx_buf[TEST_LEN] = {0};
 volatile uint8_t spi_tx_complete = 0;
 /* USER CODE END PV */
 
@@ -101,66 +101,96 @@ int main(void)
   MX_DMA_Init();
   MX_SPI2_Init();
   MX_I2C2_Init();
-  /* USER CODE BEGIN 2 */
-	uint8_t pwr_cmd = 0x00;
-  // 向 0x6B 寄存器写入 0x00，解除休眠模式
-  HAL_I2C_Mem_Write(&hi2c2, MPU6050_ADDR, MPU6050_REG_PWR1, 1, &pwr_cmd, 1, 100);
-  // ==========================================================
 
-  // 1. 确保引脚初始为高电平 (你之前的代码，注意是 PD6 了)
-  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_SET); 
-	
-  // 2. 开启 SPI DMA 监听
-  HAL_SPI_TransmitReceive_DMA(&hspi2, spi_tx_buf, spi_rx_buf, TEST_LEN);
-	
-  // 3. 拉低引脚，产生下降沿！触发 6ULL 的中断去读数据
-  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_RESET);
   /* USER CODE BEGIN 2 */
+  uint8_t pwr_cmd = 0x00;
+  HAL_I2C_Mem_Write(&hi2c2, MPU6050_ADDR, MPU6050_REG_PWR1, 1, &pwr_cmd, 1, 100);
+
+  // 1. 确保引脚初始为高电平
+  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_SET);
+
+  // 2. 开启 SPI DMA 监听 (带重试)
+  {
+      HAL_StatusTypeDef ret;
+      int retry = 0;
+      do {
+          ret = HAL_SPI_TransmitReceive_DMA(&hspi2, spi_tx_buf, spi_rx_buf, TEST_LEN);
+          if (ret != HAL_OK) {
+              HAL_Delay(5);
+              retry++;
+          }
+      } while (ret != HAL_OK && retry < 5);
+  }
+
+  // 3. 短暂延时确保 DMA 完全就绪
+  HAL_Delay(2);
+  HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_RESET);
+
   uint32_t last_heartbeat = HAL_GetTick();
   /* USER CODE END 2 */
 
   /* Infinite loop */
+  /* USER CODE BEGIN WHILE */
   while (1)
   {
-    /* 1. 正常流程：当上一帧 SPI 传输完成后 (由回调函数置位) */
-    if (spi_tx_complete == 1) 
+    if (spi_tx_complete == 1)
     {
         spi_tx_complete = 0;
 
         // A. 读取 MPU6050 真实数据 (前 6 字节)
-        HAL_I2C_Mem_Read(&hi2c2, MPU6050_ADDR, MPU6050_REG_ACCEL_X, 1, &spi_tx_buf[0], 6, 100);
+        HAL_I2C_Mem_Read(&hi2c2, MPU6050_ADDR, MPU6050_REG_ACCEL_X, 1,
+                         &spi_tx_buf[0], 6, 100);
 
-        // B. 计算校验和 (第 32 字节)
+        // B. 计算校验和
         uint8_t checksum = 0;
-        for(int i = 0; i < 31; i++) checksum += spi_tx_buf[i];
+        for (int i = 0; i < 31; i++) checksum += spi_tx_buf[i];
         spi_tx_buf[31] = checksum;
 
-        // C. [关键] 高速通信必须刷 Cache，否则 DMA 发出的是旧数据
+        // C. 刷 Cache
         uint32_t aligned_addr = (uint32_t)spi_tx_buf & ~0x1F;
-        SCB_CleanDCache_by_Addr((uint32_t*)aligned_addr, 64);
+        SCB_CleanDCache_by_Addr((uint32_t *)aligned_addr, 64);
 
-        // D. 重新挂载 DMA 监听
-        HAL_SPI_Abort(&hspi2);
-        if (HAL_SPI_TransmitReceive_DMA(&hspi2, spi_tx_buf, spi_rx_buf, TEST_LEN) == HAL_OK)
+        // D. 重新挂载 DMA (带重试, 不用 Abort)
         {
-            // E. 准备就绪，拉低引脚触发 Linux
-            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_RESET);
-            last_heartbeat = HAL_GetTick();
+            HAL_StatusTypeDef ret;
+            int retry = 0;
+            do {
+                ret = HAL_SPI_TransmitReceive_DMA(&hspi2, spi_tx_buf,
+                                                  spi_rx_buf, TEST_LEN);
+                if (ret != HAL_OK) {
+                    HAL_Delay(5);
+                    retry++;
+                }
+            } while (ret != HAL_OK && retry < 3);
+
+            if (ret == HAL_OK) {
+                HAL_Delay(1);
+                HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_RESET);
+                last_heartbeat = HAL_GetTick();
+            }
         }
     }
-    else 
+    else
     {
-        /* 2. 异常恢复：如果 100ms 没收到 Linux 的读取，强行重发下降沿 */
-        if (HAL_GetTick() - last_heartbeat > 100)
+        // 超时恢复: 完全重置 SPI 外设
+        if (HAL_GetTick() - last_heartbeat > 200)
         {
             HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_SET);
-            HAL_Delay(1);
-            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_RESET);
+
+            HAL_SPI_DeInit(&hspi2);
+            MX_SPI2_Init();
+
+            if (HAL_SPI_TransmitReceive_DMA(&hspi2, spi_tx_buf,
+                                            spi_rx_buf, TEST_LEN) == HAL_OK) {
+                HAL_Delay(2);
+                HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_RESET);
+            }
             last_heartbeat = HAL_GetTick();
         }
     }
     /* USER CODE BEGIN 3 */
   }
+  /* USER CODE END 3 */
 }
 
 /**
@@ -223,37 +253,22 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-/*
- * DMA SPI 收发完成后的回调函数
- * 什么时候触发：DMA 收发完数据后，硬件自动进中断，就会调用这个函数
- * 作用：数据已经收到了，在这里处理接收结果
- * 最后一行：开启下一次 DMA 收发，形成循环
- */
 void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi)
 {
-	if (hspi->Instance == SPI2)
-	{
-		// 1. 数据被读走了，立马把中断线拉高
-		HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_SET);
-
-		// 2. 设置标志位，通知 while(1) 去读 I2C（千万别在这里读！）
-		spi_tx_complete = 1;
-	}
+    if (hspi->Instance == SPI2)
+    {
+        HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_SET);
+        spi_tx_complete = 1;
+    }
 }
 
-/*
- * SPI DMA 出错回调函数
- * 触发时机：SPI 传输出错（超时、硬件故障、通信异常）时自动调用
- * HAL_SPI_Abort(&hspi2)：终止当前出错的传输，复位 SPI
- * 最后一行：重启 DMA 循环收发，让程序恢复运行
- */
 void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
 {
-	if (hspi->Instance == SPI2)
-	{
-		HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_SET);
-		spi_tx_complete = 1; // 出错了也丢给主循环去复位
-	}
+    if (hspi->Instance == SPI2)
+    {
+        HAL_GPIO_WritePin(GPIOD, GPIO_PIN_6, GPIO_PIN_SET);
+        spi_tx_complete = 1;
+    }
 }
 /* USER CODE END 4 */
 
@@ -292,27 +307,14 @@ void MPU_Config(void)
   */
 void Error_Handler(void)
 {
-  /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
   while (1)
   {
   }
-  /* USER CODE END Error_Handler_Debug */
 }
+
 #ifdef USE_FULL_ASSERT
-/**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
 void assert_failed(uint8_t *file, uint32_t line)
 {
-  /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
-     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-  /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */

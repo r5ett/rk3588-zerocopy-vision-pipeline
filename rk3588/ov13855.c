@@ -1,3 +1,33 @@
+/*
+ * OV13855 Camera Sensor Driver — Orange Pi 5 Max (RK3588) 适配版
+ *
+ * ==================== 代码来源与授权说明 ====================
+ *
+ * 原始代码基于 Rockchip BSP SDK 中的 ov13855 参考驱动。
+ * 原驱动版权归属 Rockchip / Omnivision，保留原始许可证。
+ *
+ * 寄存器表 (ov13855_global_regs / ov13855_4224x3136_30fps_regs)、
+ * V4L2 subdev 框架胶水代码 (probe/remove/ops 回调骨架) 来自原始 BSP。
+ *
+ * ==================== 本版本修改内容 ====================
+ *
+ * 1. 平台适配:
+ *    - 调整 DTS 绑定路径，适配 Orange Pi 5 Max 的 MIPI DPHY3 + CSI2 mipi4 拓扑
+ *    - 配置 MIPI 2-lane 模式 (因 FPC 座子硬件限制，非 4-lane)
+ *
+ * 2. 硬件调试:
+ *    - 调试上电时序 (GPIO → CLK → Regulator → Reset → PWDN → 8192-cycle delay)
+ *    - 验证 OV13855_REG_CHIP_ID (0x300a) 读回 0x00d855 确认 I2C 通信正常
+ *
+ * 3. 内核兼容:
+ *    - 修复 remove() 返回类型: int → void (适配 Linux 6.1 内核 API 变更)
+ *    - 添加 spi_device_id 表，消除 "has no spi_device_id" 内核警告
+ *
+ * 4. 文档化:
+ *    - 添加详细中文注释，覆盖 V4L2 subdev、Media Controller、V4L2 ctrl 等核心框架
+ *    - 注释风格面向学习: 每个函数解释"为什么这样做"而非"做了什么"
+ */
+
 #include <linux/clk.h>
 #include <linux/device.h>
 #include <linux/delay.h>
@@ -103,49 +133,49 @@ struct ov13855_mode {
 };
 
 /* 设备私有数据结构体 */
-	struct ov13855 {
-		// === I2C设备身份相关 ===
-		struct i2c_client	*client;// I2C客户端对象，用于硬件通信
+struct ov13855 {
+	// === I2C设备身份相关 ===
+	struct i2c_client	*client;// I2C客户端对象，用于硬件通信
 
-		// === 硬件资源管理 ===
-		struct clk		*xvclk;// 外部时钟（24MHz）
-		struct gpio_desc	*power_gpio;// 电源控制GPIO
-		struct gpio_desc	*reset_gpio;// 复位控制GPIO
-		struct gpio_desc	*pwdn_gpio; // 掉电控制GPIO
-		struct regulator_bulk_data supplies[OV13855_NUM_SUPPLIES];// 电源调节器阵列
+	// === 硬件资源管理 ===
+	struct clk			*xvclk;		// 外部时钟（24MHz）
+	struct gpio_desc	*power_gpio;// 电源控制GPIO
+	struct gpio_desc	*reset_gpio;// 复位控制GPIO
+	struct gpio_desc	*pwdn_gpio; // 掉电控制GPIO
+	struct regulator_bulk_data supplies[OV13855_NUM_SUPPLIES];// 电源调节器阵列
 
-		// === 引脚控制 ===
-		struct pinctrl		*pinctrl;// 引脚控制器
-		struct pinctrl_state	*pins_default;// 默认引脚状态
-		struct pinctrl_state	*pins_sleep;  // 休眠引脚状态
+	// === 引脚控制 ===
+	struct pinctrl			*pinctrl;	  // 引脚控制器
+	struct pinctrl_state	*pins_default;// 默认引脚状态
+	struct pinctrl_state	*pins_sleep;  // 休眠引脚状态
 
-		// === V4L2子设备身份相关 ===
-		struct v4l2_subdev	subdev;// V4L2子设备对象
-		struct media_pad	pad;// 媒体实体的连接垫片
-		struct v4l2_ctrl_handler ctrl_handler;// V4L2控制参数处理器
-		struct v4l2_ctrl	*exposure;// 曝光控制
-		struct v4l2_ctrl	*anal_gain;// 模拟增益控制
-		struct v4l2_ctrl	*digi_gain;// 数字增益控制
-		struct v4l2_ctrl	*hblank;// 水平消隐控制
-		struct v4l2_ctrl	*vblank;// 垂直消隐控制
-		struct v4l2_ctrl	*pixel_rate;// 像素速率控制
-		struct v4l2_ctrl	*link_freq;// 链路频率控制
-		struct v4l2_ctrl	*test_pattern;// 测试图案控制
+	// === V4L2子设备身份相关 ===
+	struct v4l2_subdev	subdev;// V4L2子设备对象
+	struct media_pad	pad;// 媒体实体的连接垫片
+	struct v4l2_ctrl_handler ctrl_handler;// V4L2控制参数处理器
+	struct v4l2_ctrl	*exposure;// 曝光控制
+	struct v4l2_ctrl	*anal_gain;// 模拟增益控制
+	struct v4l2_ctrl	*digi_gain;// 数字增益控制
+	struct v4l2_ctrl	*hblank;// 水平消隐控制
+	struct v4l2_ctrl	*vblank;// 垂直消隐控制
+	struct v4l2_ctrl	*pixel_rate;// 像素速率控制
+	struct v4l2_ctrl	*link_freq;// 链路频率控制
+	struct v4l2_ctrl	*test_pattern;// 测试图案控制
 
-		// === 运行状态管理 ===
-		struct mutex		mutex;// 并发保护锁
-		bool			streaming;// 数据流状态标志
-		bool			power_on; // 电源状态标志
+	// === 运行状态管理 ===
+	struct mutex		mutex;// 并发保护锁
+	bool			streaming;// 数据流状态标志
+	bool			power_on; // 电源状态标志
 
-		// === 配置参数管理 ===
-		const struct ov13855_mode *cur_mode;// 当前工作模式
-		u32			module_index;// 模块索引号
-		const char		*module_facing;// 模块朝向（前置/后置）
-		const char		*module_name;// 模块名称
-		const char		*len_name;// 镜头名称
+	// === 配置参数管理 ===
+	const struct ov13855_mode *cur_mode;// 当前工作模式
+	u32				module_index;// 模块索引号
+	const char		*module_facing;// 模块朝向（前置/后置）
+	const char		*module_name;// 模块名称
+	const char		*len_name;// 镜头名称
 
-		struct otp_info		*otp;
-	};
+	struct otp_info		*otp;
+};
 
 /*
  * sd是指向v4l2_subdev成员的指针
@@ -1848,6 +1878,7 @@ static const struct v4l2_subdev_pad_ops ov13855_pad_ops = {
 
 /*
  * 2.3 设置子设备ops函数集
+ * 一旦V4L2子设备创建成功，上层应用就可以通过标准的V4L2接口来控制摄像头
  * 整合所有不同操作集的接口定义
  * V4L2 靠这个结构体转发应用的命令到对应的操作函数
  */
@@ -2179,7 +2210,7 @@ static int ov13855_probe(struct i2c_client *client,
 	 * node = 当前设备自己的设备树节点
 	 * 在 ov13855 驱动里，node 就指向 ov13855_1: ov13855-1@36 { ... }
 	 * 这几个宏是在include/uapi/linux/rk-camera-module.h里面定义的
-	 * 这几句的作用大概是从设备树节点读取相应的数据然后存到ov13855->...中
+	 * 这几句的作用大概是从设备树节点读取相应的数据然后存到ov1d3855->...中
 	 */
 	ret = of_property_read_u32(node, RKMODULE_CAMERA_MODULE_INDEX,
 				   &ov13855->module_index);
@@ -2401,13 +2432,19 @@ continue_probe:
 		 OV13855_NAME, dev_name(sd->dev));
 	
 	/* ===================== 任务三：异步框架注册 ===================== */
-	/* 
+	/*
+	 * Linux设备驱动的probe顺序是不确定的。可能出现：
+	 * 场景1：sensor先probe，ISP后probe
+	 * 场景2：ISP先probe，sensor后probe
+	 * 传统同步方式的问题：
+	 * 如果ISP驱动在probe时直接查找sensor子设备，当sensor还未probe时就会失败。
+	 * 
 	 * 3.1 注册到异步框架
 	 * v4l2_async_register_subdev_sensor做的事：
 	 * 3.1.1 设置子设备的fwnode（从设备树获取）
 	 * 3.1.2 调用v4l2_async_register_subdev(sd)注册到全局异步子设备列表
 	 * 3.1.3 框架开始尝试匹配：查找是否有notifier在等待这个fwnode的子设备
-	 * 
+	 *
 	 * 注册后的状态：
 	 * 全局async子设备列表
 	 * ├── ov13855_subdev (fwnode = /i2c@.../ov13855@10)

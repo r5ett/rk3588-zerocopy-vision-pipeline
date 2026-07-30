@@ -2,16 +2,16 @@
 obj-m += led_drv.o
 obj-m += spi_drv.o
 
-# 你的内核源码路径
-KERNELDIR := /home/pi/orangepi-build/kernel/orange-pi-6.1-rk35xx
+# 内核源码路径 (可通过命令行覆盖: make KERNELDIR=/other/path)
+KERNELDIR ?= /home/pi/orangepi-build/kernel/orange-pi-6.1-rk35xx
 
 # 当前目录
 PWD := $(shell pwd)
 
-# 交叉编译器路径
-CROSS_COMPILE := /home/pi/orangepi-build/toolchains/gcc-arm-11.2-2022.02-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-
+# 交叉编译器路径 (可通过命令行覆盖: make CROSS_COMPILE=arm-linux-gnueabihf-)
+CROSS_COMPILE ?= /home/pi/orangepi-build/toolchains/gcc-arm-11.2-2022.02-x86_64-aarch64-none-linux-gnu/bin/aarch64-none-linux-gnu-
 # 架构
-ARCH := arm64
+ARCH ?= arm64
 
 # 定义应用层程序的交叉编译器 (在 CROSS_COMPILE 后面加上 gcc)
 CC := $(CROSS_COMPILE)gcc

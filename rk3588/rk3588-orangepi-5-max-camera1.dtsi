@@ -13,12 +13,6 @@
 			reg = <0>;
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			mipidphy1_in_ucam0: endpoint@0 {
-				reg = <0>;
-				remote-endpoint = <&ov13850_out1>;
-				data-lanes = <1 2>;
-			};
 			
 			/* 2. OV13855的MIPI输出引脚连接到RK3588的MIPI输入引脚 */
 			mipidphy1_in_ucam1: endpoint@1 {
@@ -70,7 +64,8 @@
 		clocks = <&cru CLK_MIPI_CAMARAOUT_M2>;// 时钟来源：从时钟总控制器 cru 里，取一路叫 MIPI_CAMARAOUT_M2 的时钟
 		clock-names = "xvclk";// 时钟别名
 		pinctrl-names = "default";
-		pinctrl-0 = <&mipim1_camera2_clk>;
+		pinctrl-0 = <&mipim1_camera2_clk>;// 声明这个设备需要一个引脚配置。这个配置（在别处定义）的作用就是
+                                          // 将那个物理 GPIO 引脚的功能从“普通IO”切换到“时钟输出”模式。
 
 		reset-gpios = <&gpio3 RK_PB1 GPIO_ACTIVE_HIGH>;// 硬件复位引脚连在了 GPIO3 的 PB1 令1为高电平
 		pwdn-gpios = <&gpio3 RK_PB3 GPIO_ACTIVE_HIGH>; // 掉电控制引脚连在了 GPIO3 的 PB3 令1为高电平
@@ -149,6 +144,7 @@
  * SDITF
  * 串行数据接口
  * CIF 与 ISP 之间的 “专用数据出口 / 桥接模块”
+ * 软件虚拟节点
  */
 &rkcif_mipi_lvds4_sditf {
 	status = "disabled";

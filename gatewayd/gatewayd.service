@@ -1,0 +1,21 @@
+[Unit]
+Description=HeteroCore Gateway Daemon — SPI+CAN multi-sensor fusion engine
+Documentation=https://github.com/r5ett/RK3588-HeteroVision-Hub
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/gatewayd
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+# 安全检查 (生产环境可收紧)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/dev/h7_mmap /dev/led_drv /var/run
+
+[Install]
+WantedBy=multi-user.target

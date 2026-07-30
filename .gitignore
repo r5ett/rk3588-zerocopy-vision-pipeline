@@ -5,11 +5,30 @@
 *.a
 *.elf
 
-# Executables (built from source)
-can_test
-led_test
-spi_can
-spi_test
+# Executables (built from source, exact paths to avoid matching dirs)
+/rk3588/can_test
+/rk3588/led_test
+/rk3588/spi_can
+/rk3588/spi_test
+/benchmark/spi_bench
+/benchmark/can_latency
+/gatewayd/gatewayd
+
+# Kernel build artifacts
+*.mod
+*.mod.c
+Module.symvers
+modules.order
+.*.cmd
+
+# Benchmark outputs
+v4l2_bench_results/
+perf_results/
+*.csv
+
+# Working notes (not part of the project)
+extern.txt
+result.txt
 
 # Python bytecode
 __pycache__/
@@ -62,4 +81,5 @@ npm-debug.log*
 
 # Other
 *.tar.gz
-*.zip
+*.ziprkisp1-dev.c
+rkisp1-dev.c

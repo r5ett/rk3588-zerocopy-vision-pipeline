@@ -1,149 +1,162 @@
-# RK3588-HeteroVision-Hub (车规级边缘多模态数据融合系统)
+# RK3588-HeteroVision-Hub
+
+基于 RK3588 的异构多总线边缘网关与多路视觉协同系统
 
 ![Platform](https://img.shields.io/badge/Platform-RK3588%20(Orange%20Pi%205%20Max)-blue)
-![Language](https://img.shields.io/badge/Language-C%2FCH%2B%2B-orange)
-![Framework](https://img.shields.io/badge/Framework-V4L2%20%7C%20MPP%20%7C%20RKNN-green)
+![Kernel](https://img.shields.io/badge/Kernel-6.1-orange)
+![Language](https://img.shields.io/badge/Language-C%20%7C%20Python-green)
 
 ## 一、项目简介
-本项目是一个运行在基于 RK3588 架构（Orange Pi 5 Max）上的车规级边缘计算与流媒体聚合网关。系统实现了异构双路摄像头（MIPI + USB）的底层视频流捕获、CAN 总线与 SPI 零拷贝内存映射的数据融合，以及具备高可用降级机制的紧急行车记录仪（DVR）功能。
 
-## 二、快速开始（核心优先级最高）
-### 2.1 环境准备
-```
-- 硬件平台与外设
-核心主板: Orange Pi 5 Max (基于 Rockchip RK3588 SoC)
-操作系统/固件: Ubuntu 22.04 LTS
-视觉传感器:
-MIPI CSI: OV13855
-USB UVC: 标准 USB 2.0/3.0 免驱免感摄像头
-通信与姿态传感器:
-CAN 收发器: SN65HVD230(挂载于 can0 节点，支持 500kbps 及以上波特率)
-SPI 姿态传感器: MPU6050，配合自定义 spi_drv.ko 内核模块驱动
+面向商用车边缘计算场景，基于 RK3588（Orange Pi 5 Max）主控与 STM32 下位机架构，融合 IMU 姿态数据（SPI）、底盘 CAN 总线数据和双路 MIPI/USB 视觉流，实现多源异构数据的采集、传输与 Web 端实时可视化。
 
-- 系统版本约束
-Linux Kernel: 6.1
-Python: >= 3.8 (推荐 3.10)
-GCC 交叉/本地编译工具链: >= 9.4.0 (用于编译自定义内核模块与 C 测试程序)
-OpenCV: >= 4.5.x (必须携带 GStreamer 编译宏)
-NumPy: < 2.0 (如 1.26.4，严禁使用 NumPy 2.x，避免 C-API 数组指针对接崩溃)
+## 二、系统架构
+
 ```
-### 2.2 测试和验证
+[下位机]                          [RK3588 核心网关]                      [用户端]
+ STM32H743 ──(SPI DMA)──→  spi_drv.ko ─→ /dev/h7_mmap ─┐
+ STM32F103 ──(CAN)──────→  SocketCAN ──→ can0          ┤
+ OV13855   ──(MIPI CSI)──→  V4L2/ISP ──→ /dev/video11  ├→ gatewayd ─→ Unix Socket ─→ nc / Web
+ USB Cam   ──(USB UVC)───→  V4L2 ──────→ /dev/video20  ┤      │
+                                                       │      ├→ /sys/kernel/h7_gateway/
+                                                       │      └→ web_streamer.py (Flask)
+                                                       │
+                                                  [IPC: /var/run/gatewayd.sock]
 ```
-sudo insmod led_drv.ko
-sudo ./led_test
-sudo insmod spi_drv.ko
-sudo ./spi_test
-sudo ip link set can0 type can bitrate 500000
-sudo ip link set up can0
-sudo ./can_test
-sudo ./spi_can
+
+## 三、快速开始
+
+### 3.1 加载内核驱动
+
+```bash
+sudo insmod led_drv.ko        # LED 警报灯驱动
+sudo insmod spi_drv.ko        # SPI DMA + mmap 驱动
+sudo ip link set can0 up type can bitrate 500000
 ```
-### 2.3 启动验证
+
+### 3.2 启动数据融合守护进程
+
+```bash
+# 前台运行
+sudo ./gatewayd
+
+# 或 systemd 管理 (推荐)
+sudo make -C gatewayd install
+sudo systemctl start gatewayd
+sudo systemctl enable gatewayd     # 开机自启
 ```
-sudo insmod led_drv.ko
-sudo insmod spi_drv.ko
-sudo ip link set can0 type can bitrate 500000
-sudo ip link set up can0
+
+### 3.3 验证数据通路
+
+```bash
+# 方式 1: Unix Socket (纯 C，推荐)
+nc -U /var/run/gatewayd.sock
+# 输出: {"ts_ns":...,"acc_x":0.01,"speed":60.0,...}
+
+# 方式 2: sysfs 接口 (驱动统计)
+cat /sys/kernel/h7_gateway/frame_count   # 累计帧数
+cat /sys/kernel/h7_gateway/spi_speed     # 当前 SPI 时钟
+echo 10000000 | sudo tee /sys/kernel/h7_gateway/spi_speed  # 动态调整
+
+# 方式 3: Web Dashboard (需要 Python + OpenCV)
 python3 web_streamer.py
-然后可在[开发板IP]:5000网站看到页面
+# 浏览器访问 http://<开发板IP>:5000
 ```
 
-## 三、 核心技术亮点 (Key Features)
-### 3.1 异构多路视觉链路底层保障
-打破普通应用层调用的性能瓶颈，针对 RK3588 的 RKISP 硬件单元，通过 GStreamer 管道强制指定 io-mode=4 开启 mmap 内存映射，实现了内核空间到用户空间的高效零拷贝图像传输，彻底解决了 MIPI 摄像头（OV13855）在多线程下的黑屏与锁死问题。
+## 四、实测性能数据
 
-### 3.2 车规级端序对齐与总线解析
-基于 SocketCAN 原生接口监听下位机（如 STM32F103）报文。针对不同架构的内存对齐规则，实现了 16位大端序（Big-Endian）实时车速（ID: 0x201）、刹车状态（ID: 0x101）及极端警报（ID: 0x050）的精准解析与状态机管理。
+### 4.1 SPI DMA + mmap 零拷贝通道
+| 指标 | 数值 |
+|------|------|
+| 帧率 | **337 Hz** 持续 |
+| 帧间隔抖动 (σ) | **145 μs (4.9%)** |
+| copy_to_user 开销 | 1.1 μs / 32B |
+| mmap 访问开销 | ≈0 (DMA 内存直映射，零 syscall) |
 
-### 3.3 高可用 DVR 容灾降级机制
-设计了抗毁伤的紧急录像逻辑。在接收到 0xFF 致命警报时触发 5 秒现场固化。针对 ARM 平台 V4L2 M2M 硬件 H.264 编码器易崩溃的痛点，创新性地引入了 Codec 降级机制：当硬件 MP4 编码器初始化失败时，系统自动平滑回退至高鲁棒性的 AVI/MJPG 软件编码，结合强制对齐（640x480），确保关键证据 100% 成功固化且主线程不崩溃。
+### 4.2 V4L2 ISP 视频管线
+| 指标 | 数值 |
+|------|------|
+| 帧率 | **29.95 fps** 稳定 |
+| 丢帧 | **0 / 100 帧** |
+| 帧间隔抖动 | σ = 0.12 ms (0.36%) |
+| ISP 输出 | 640×480 NV12 (硬件缩放自 4224×3136) |
 
-### 3.4 SPI Mmap 姿态传感器零拷贝通道
-通过 mmap 直接读取自研 SPI 驱动（/dev/h7_mmap）映射的内核级环形缓冲区，实现 IMU（六轴姿态）数据的微秒级无延迟获取。
+### 4.3 CAN 总线
+| 测试 | 结果 |
+|------|------|
+| 协议栈回环 RTT | avg **10 μs**, P99 33 μs |
+| F103 端到端接收 | **0 丢帧** |
 
-## 四、 系统架构
-```
-[下位机节点]                   [RK3588 核心网关]                          [用户端]
-STM32F103  ===(  CAN   )==>   SocketCAN 监听线程     \
-STM32H743  ===(SPI Mmap)==>   SPI 零拷贝读取线程      |==> 数据聚合池 ==> Flask Web Dashboard
-OV13855    ===(MIPI CSI)==>   V4L2 mmap 图像队列     |               ==> MJPEG 实时推流
-USB Camera ===(  USB   )==>   V4L2 图像队列         /
-                                   |
-                                   v
-                             [🚨 0xFF 警报触发] 
-                                   |
-                                   v
-                       [高可用 DVR: MP4 -> AVI 容灾录制]
-```
+> 完整 benchmark 工具及使用方法见 `benchmark/README.md`
 
-## 五、 引脚连接
-```
-Pin 3  (CAN0_RX_M0  ) -> CAN 收发器的 RXD
-Pin 5  (CAN0_TX_M0  ) -> CAN 收发器的 TXD
-Pin 11 (SPI4_MISO_M2) -> H7 的 SPI_MISO
-Pin 12 (GPIO4_A6    ) -> H7 的 中断
-Pin 13 (SPI4_MOSI_M2) -> H7 的 SPI_MOSI
-Pin 15 (SPI4_CLK_M2 ) -> H7 的 SPI_SCK
-Pin 16 (SPI4_CS0_M2 ) -> H7 的 SPI_NSS
-Pin 18 (GPIO1_A4    ) -> LED
-```
+## 五、项目结构
 
-## 六、项目结构
 ```
 RK3588-HeteroVision-Hub/
-├── README.md  # 项目总体说明文档
-├── code/
-│   ├── can_test    # CAN 总线测试可执行文件
-│   ├── can_test.c  # CAN 总线测试源代码
-│   ├── led_drv.c   # LED 驱动源代码
-│   ├── led_drv.ko  # LED 驱动内核模块
-│   ├── led_test    # LED 测试可执行文件
-│   ├── led_test.c  # LED 测试源代码
-│   ├── Makefile    # 构建脚本
-│   ├── ov13855.c   # OV13855 摄像头传感器驱动
-│   ├── r5ett.dtsi  # RK3588 设备树配置文件
-│   ├── rk3588-orangepi-5-max-camera1.dtsi  # Orange Pi 5 Max 摄像头设备树配置
-│   ├── spi_can     # SPI CAN 可执行文件
-│   ├── spi_can.c   # SPI CAN 源代码
-│   ├── spi_drv.c   # SPI 驱动源代码
-│   ├── spi_drv.ko  # SPI 驱动内核模块
-│   ├── spi_test    # SPI 测试可执行文件
-│   ├── spi_test.c  # SPI 测试源代码
-│   ├── web_streamer.py  # 网络流媒体 Python 脚本
-│   └── templates/
-│       └── index.html   # Web 界面模板
-├── doc/  # 文档目录
-└── STM32F103C8T6/
-    ├── README.md  # STM32F103 子项目说明文档
-    └── F103_FreeRTOS_CAN_Node/
-        ├── Core/
-        │   ├── Inc/  # 头文件目录
-        │   └── Src/  # 源文件目录
-        ├── ...
-└── STM32H7/
-    ├── README.md  # STM32H7 子项目说明文档
-    └── H7-HS-Bus/
-        ├── Core/
-        │   ├── Inc/  # 头文件目录
-        │   └── Src/  # 源文件目录
-        ├── ...
+├── README.md
+│
+├── rk3588/                          # 内核驱动 & 应用层
+│   ├── spi_drv.c                    # SPI 内核驱动 (IIO + misc device + sysfs)
+│   ├── led_drv.c                    # LED GPIO 驱动 (platform device)
+│   ├── ov13855.c                    # OV13855 V4L2 subdev 驱动 (基于 Rockchip BSP)
+│   ├── r5ett.dtsi                   # 设备树: SPI4 + CAN0 + LED pinctrl
+│   ├── rk3588-orangepi-5-max-camera1.dtsi  # 摄像头 MIPI pipeline
+│   ├── spi_test.c / can_test.c      # 底层测试程序
+│   ├── spi_can.c                    # SPI+CAN+LED 联合测试
+│   ├── web_streamer.py              # Flask Web Dashboard
+│   ├── templates/index.html
+│   └── Makefile
+│
+├── gatewayd/                        # 数据融合守护进程 (C)
+│   ├── gatewayd.h                   # 公共类型 & 无锁环形缓冲区
+│   ├── gatewayd.c                   # 入口: 后台化 + 信号处理
+│   ├── spi_reader.c                 # SPI mmap 轮询线程
+│   ├── can_reader.c                 # CAN epoll 监听线程
+│   ├── data_fusion.c                # 数据融合 + LED 联动线程
+│   ├── ipc_server.c                 # Unix Socket JSON 广播线程
+│   ├── gatewayd.service             # systemd service 文件
+│   └── Makefile
+│
+├── benchmark/                       # 性能测试套件
+│   ├── spi_bench.c                  # SPI mmap vs read() 对比
+│   ├── can_latency.c                # CAN 延迟/抖动测量
+│   ├── v4l2_bench.sh                # V4L2 帧率稳定性测试
+│   ├── perf_measure.sh              # perf 系统级采样
+│   ├── analyze_results.py           # CSV → 统计报告
+│   └── Makefile
+│
+├── STM32H7/H7-HS-Bus/               # STM32H7 SPI 从机固件
+├── STM32F103C8T6/                   # STM32F103 CAN 节点固件
+└── doc/                             # 文档 & 原理图
 ```
 
-## 七、常见排错指南
-| 症状 | 可能原因 | 解决方案 |
-| ---- | ---- | ---- |
-| 程序报错 `AttributeError: _ARRAY_API not found` | pip 错误升级了 NumPy 到 2.x | 运行 `sudo pip3 install "numpy<2"` 进行降级。 |
-| MIPI OV13855 画面全黑 | `rkaiq_3A_server` 进程未启动或意外挂掉 | 执行 `sudo pkill -9 rkaiq_3A_server` 然后重新拉起。 |
-| 触发警报后终端打印 `Aborted` 并闪退 | 硬件 `avc1` 编码器冲突，且被 OpenCV 致命捕获 | 检查代码中 DVR 降级逻辑是否开启（强制转为 MJPG 软编）。 |
-| 生成的报警录像文件为 0 字节或无法播放 | V4L2 写入分辨率校验未通过 | 确保写入前调用了 `cv2.resize(frame, (640, 480))` 对齐缓冲区尺寸。 |
+## 六、引脚连接
 
-## 八、参考文献
-## [ov13855阅读指南](https://share.note.youdao.com/s/21chGfSW)
-## [参考博客](https://blog.csdn.net/weixin_49698162?type=blog)
+```
+Pin 3  (CAN0_RX_M0  ) → CAN 收发器 RXD
+Pin 5  (CAN0_TX_M0  ) → CAN 收发器 TXD
+Pin 11 (SPI4_MISO_M2) → H7 SPI_MISO (PI2)
+Pin 12 (GPIO4_A6    ) → H7 中断输出 (PD6, 下降沿)
+Pin 13 (SPI4_MOSI_M2) → H7 SPI_MOSI (PI3)
+Pin 15 (SPI4_CLK_M2 ) → H7 SPI_SCK  (PI1)
+Pin 16 (SPI4_CS0_M2 ) → H7 SPI_NSS  (PI0)
+Pin 18 (GPIO1_A4    ) → LED 警报灯
+```
 
-## 九、维护与协作
-### 9.1 更新日志
-v1.0.0：首发版本，完成基础功能开发，项目正式上线。
-### 9.2 许可证（License）
-本项目基于 MIT License 开源，可自由使用、修改、分发，需保留原作者版权声明。
-Copyright (c) 2026 RK3588-HeteroVision-Hub 开发者
+## 七、sysfs 接口
+
+```bash
+/sys/kernel/h7_gateway/
+├── frame_count   # 只读: 累计 SPI 帧数
+├── overflow      # 只读: 环形缓冲区覆写次数 (read() 路径)
+└── spi_speed     # 读写: 运行时调整 SPI 时钟 (Hz)
+```
+
+## 八、更新日志
+
+**v2.0** — 数据融合守护进程 gatewayd + sysfs 接口 + benchmark 套件
+**v1.0** — 基础功能: SPI 驱动、CAN 监听、Web Dashboard
+
+## 九、许可证
+
+MIT License
